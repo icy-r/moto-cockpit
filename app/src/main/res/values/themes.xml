@@ -1,0 +1,8 @@
+<resources>
+    <color name="bg">#0B1026</color>
+    <style name="Theme.Cockpit" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:windowSplashScreenBackground">@color/bg</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+    </style>
+</resources>
