@@ -90,7 +90,13 @@ interface RideStore {
     suspend fun exportCsv(rideId: Long): Uri
     suspend fun exportGpx(rideId: Long): Uri
     suspend fun backup(): Uri
-    suspend fun restore(from: Uri)
+    /** Adds what is missing here and removes nothing. Throws [OtherBike] unless it is this bike's backup or [anyBike] is set. */
+    suspend fun importBackup(from: Uri, anyBike: Boolean = false): Added
 }
+
+/** [unfinished] rides were still being recorded when the backup was made, and were left out. */
+data class Added(val rides: Int, val other: Int, val unfinished: Int)
+/** Not [certain]: the backup or this phone does not say which bike it belongs to. */
+class OtherBike(val certain: Boolean) : Exception()
 
 object Store { lateinit var rides: RideStore }

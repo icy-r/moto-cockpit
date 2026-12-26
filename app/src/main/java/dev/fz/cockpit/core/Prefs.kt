@@ -54,8 +54,12 @@ object Prefs {
 
     fun set(block: SharedPreferences.Editor.() -> Unit) { sp.edit(commit = true, action = block); version.value++ }
 
-    /** The bike has accepted the reconnect key before; cleared by "Pair again". */
+    /** The bike has accepted the reconnect key before, so the passkey is not sent again unless the owner asks. */
     val shortKeyWorks get() = sp.getBoolean("shortOk", false)
+    /** The owner's leave to send the passkey once more: for one try, and only for as long as they are likely to stand by the bike. */
+    fun pairAgain() = set { putLong("pairAgainUntil", System.currentTimeMillis() + 120_000) }
+    val mayPairAgain get() = sp.getLong("pairAgainUntil", 0) - System.currentTimeMillis() in 1..120_000
+    fun pairAgainUsed() = sp.edit { remove("pairAgainUntil") }
     val linkEnabled get() = sp.getBoolean("link", true)
     val meterEnabled get() = sp.getBoolean("meter", false) // off until reading is proven on the bike
     val messageApps: Set<String> get() = sp.getStringSet("apps", null) ?: setOf("com.whatsapp")
@@ -64,5 +68,7 @@ object Prefs {
     val mirrorNavigation get() = sp.getBoolean("nav", true)
     val capture get() = sp.getBoolean("capture", true) // raw frame log
     val tempLimit: Int? get() = sp.getInt("tempLimit", 0).takeIf { it > 0 }
+    val wake get() = sp.getBoolean("wake", false) // Android starts the app instead of the app waiting
+    val wokenMs: Long? get() = sp.getLong("woken", 0).takeIf { it > 0 }
     val demo get() = sp.getBoolean("demo", false)
 }

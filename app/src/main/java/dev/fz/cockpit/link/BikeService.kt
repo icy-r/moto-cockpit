@@ -51,6 +51,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -68,6 +70,11 @@ private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
 
 /** Only the display frames (navigation, calls and messages, media) may be sent on request. */
 private val SENDABLE = setOf(0x60, 0x61, 0x62)
+
+/** This many unanswered reconnect keys in a row mean the bike has been paired with another phone since: it answers only the last one. */
+const val IGNORED_LIMIT = 3
+/** Rare on purpose: every try takes the bike's only connection away from the phone it does answer. */
+const val OTHER_PHONE_PAUSE_MS = 600_000L
 
 /**
  * How long to wait before connecting again. After key-off the bike's radio stays awake for about 15 s: it accepts the phone,
@@ -92,7 +99,9 @@ class BikeService : Service() {
     private val buttons = Buttons()
     private val counters = IntArray(256)
     private var running = false
+    @Volatile private var lastStart = 0
     @Volatile private var engineOn = false
+    private var ignored = 0
 
     private val bluetoothChanges = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { wake.trySend(Unit) }
@@ -102,18 +111,33 @@ class BikeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        alive = true
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel("link", "Bike connection", NotificationManager.IMPORTANCE_LOW))
         registerReceiver(bluetoothChanges, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), RECEIVER_NOT_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         if (!goForeground()) { stopSelf(); return START_NOT_STICKY }
         wake.trySend(Unit)
         if (!running) {
             running = true
+            Wake.disarm(this)
             scope.launch { keepConnected() }
-            scope.launch { while (isActive) { Recorder.onTick(System.currentTimeMillis(), Bike.link.value == LinkState.LIVE || Prefs.demo); capture.flush(); delay(1000) } }
+            scope.launch {
+                fun up() = Bike.link.value == LinkState.LIVE || Prefs.demo
+                while (isActive) {
+                    Recorder.onTick(System.currentTimeMillis(), up()); capture.flush(); delay(1000)
+                    // Most of the day the bike is away: no timer then, or the phone pays for it in battery.
+                    if (!Recorder.idle || up()) continue
+                    val back = withTimeoutOrNull(Wake.STOP_AFTER_MS) { combine(Bike.link, Prefs.version) { _, _ -> up() }.first { it } }
+                    if (back == null && Wake.maySleep(Bike.link.value) && Wake.on(this@BikeService) && Wake.arm(this@BikeService)) {
+                        if (stopSelfResult(lastStart)) break // refused if a new start is on its way
+                        Wake.disarm(this@BikeService)
+                    }
+                }
+            }
             scope.launch { Prefs.version.collect { wake.trySend(Unit) } }
             scope.launch { Bike.link.collect { getSystemService(NotificationManager::class.java).notify(1, notification()) } }
             Meter.start(this, CoroutineScope(scope.coroutineContext + Dispatchers.Default))
@@ -122,6 +146,7 @@ class BikeService : Service() {
     }
 
     override fun onDestroy() {
+        alive = false
         unregisterReceiver(bluetoothChanges)
         scope.cancel()
         super.onDestroy()
@@ -189,8 +214,9 @@ class BikeService : Service() {
             failures = if (wasLive) 0 else failures + 1
             if (blocker() == null) {
                 val refused = Bike.link.value == LinkState.REFUSED
-                if (!refused) Bike.link.value = LinkState.WAITING
-                withTimeoutOrNull(reconnectPause(refused, wasLive, engineOn, failures)) { wake.receive() }
+                val other = !refused && ignored >= IGNORED_LIMIT
+                if (!refused) Bike.link.value = if (other) LinkState.OTHER_PHONE else LinkState.WAITING
+                withTimeoutOrNull(if (other) OTHER_PHONE_PAUSE_MS else reconnectPause(refused, wasLive, engineOn, failures)) { wake.receive() }
             }
         }
     }
@@ -272,7 +298,12 @@ class BikeService : Service() {
                 // the passkey is not sent again, so a device posing as the bike cannot collect it.
                 var accepted = authenticate(full = false)
                 if (accepted == true && !Prefs.shortKeyWorks) Prefs.set { putBoolean("shortOk", true) }
-                if (accepted != true && !Prefs.shortKeyWorks) accepted = authenticate(full = true)
+                ignored = if (accepted == null && Prefs.shortKeyWorks) ignored + 1 else 0
+                if (accepted != true && (!Prefs.shortKeyWorks || Prefs.mayPairAgain)) {
+                    Prefs.pairAgainUsed()
+                    accepted = authenticate(full = true)
+                    if (accepted == true) ignored = 0
+                }
                 if (accepted != true) {
                     Bike.link.value = if (accepted == false) LinkState.REFUSED else LinkState.WAITING
                     throw IOException(if (accepted == false) "refused" else "no answer to the key")
@@ -343,6 +374,7 @@ class BikeService : Service() {
     }
 
     companion object {
+        @Volatile var alive = false; private set
         /** Safe to call at any time and more than once. Call it again after permissions or link settings change. */
         fun start(c: Context) {
             if (!Prefs.linkEnabled && !Prefs.demo) { Bike.link.value = LinkState.OFF; return }

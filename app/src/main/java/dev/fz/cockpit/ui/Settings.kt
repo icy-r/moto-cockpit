@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,9 +20,11 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.fz.cockpit.core.*
 import dev.fz.cockpit.link.BikeService
+import dev.fz.cockpit.link.Wake
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
 
 @Composable
 fun Settings(back: () -> Unit, openPairing: () -> Unit) {
@@ -35,12 +38,26 @@ fun Settings(back: () -> Unit, openPairing: () -> Unit) {
     val moved by stored(emptyList<CounterChange>()) { unknownChanges() }
     var showMoved by remember { mutableStateOf(false) }
     var editingLimit by remember { mutableStateOf(false) }
-    var restoring by remember { mutableStateOf<Uri?>(null) }
+    var asking by remember { mutableStateOf<Pair<Uri, OtherBike>?>(null) }
     var editingName by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
     var canRead by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) { canRead = c.packageName in NotificationManagerCompat.getEnabledListenerPackages(c); onPauseOrDispose {} }
-    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { restoring = it }
+    fun import(uri: Uri, anyBike: Boolean = false) = scope.launch {
+        message = try {
+            val a = Store.rides.importBackup(uri, anyBike)
+            val what = listOfNotNull(
+                "${a.rides} ${if (a.rides == 1) "ride" else "rides"}".takeIf { a.rides > 0 },
+                "${a.other} other ${if (a.other == 1) "entry" else "entries"}".takeIf { a.other > 0 },
+            )
+            (if (what.isEmpty()) "Everything in this backup is already here." else "Added ${what.joinToString(" and ")}. Nothing was removed.") +
+                if (a.unfinished > 0) " A ride that was still being recorded was left out. Make a new backup to include it." else ""
+        } catch (e: OtherBike) { asking = uri to e; null }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { "Not imported, nothing was changed. ${e.message.orEmpty()}" }
+    }
+    val approve = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { } // Android reports the answer to Wake
+    val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> import(uri) } }
 
     key(version) {
         Page("Settings", back) {
@@ -49,7 +66,15 @@ fun Settings(back: () -> Unit, openPairing: () -> Unit) {
                 Line(Prefs.bikeName, "Name shown on the home screen", value = "Edit", onClick = { nameDraft = Prefs.bikeName; editingName = true })
                 Prefs.pairing()?.let { p -> Line("Pairing", "${p.ccuId} · ${p.mac}", value = "Change", onClick = openPairing) }
                 Toggle("Connect by itself", "Watches for the bike in the background", Prefs.linkEnabled) { Prefs.set { putBoolean("link", it) }; BikeService.start(c) }
-                if (Prefs.shortKeyWorks) Line("Pair again", "Only if the bike stops accepting this phone. Do it next to the bike.", onClick = { Prefs.set { remove("shortOk") }; BikeService.start(c) })
+                if (Prefs.linkEnabled && Prefs.pairing() != null && Wake.supported(c)) {
+                    val on = remember(version) { Wake.on(c) }
+                    Toggle("Let Android wake the app", if (on) "The app stops while the bike is away. " + (Prefs.wokenMs?.let { "Last woken ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(it)}." } ?: "Not woken yet: try it parked.")
+                        else "Uses less battery, but may connect late or not at all on some phones. Try it parked first.", on) {
+                        if (it) Wake.turnOn(c, { s -> approve.launch(IntentSenderRequest.Builder(s).build()) }) { problem -> problem?.let { p -> message = p }; BikeService.start(c) }
+                        else { Wake.turnOff(c); BikeService.start(c) }
+                    }
+                }
+                if (Prefs.shortKeyWorks) Line("Pair again", "After using another phone, or if the bike stops accepting this one. Do it next to the bike.", onClick = { Prefs.pairAgain(); BikeService.start(c) })
                 info.model?.let { Line("Model code", value = it) }
                 info.software?.let { Line("Bike software", value = it) }
             }
@@ -71,7 +96,7 @@ fun Settings(back: () -> Unit, openPairing: () -> Unit) {
             Section("Your data")
             Tile(Modifier.fillMaxWidth()) {
                 Line("Back up everything", "One file you can keep anywhere", onClick = { scope.launch { runCatching { share(c, Store.rides.backup(), "application/zip") }.onFailure { message = "Backup failed: ${it.message}" } } })
-                Line("Restore a backup", "Replaces what is here now", onClick = { restore.launch(arrayOf("application/zip", "application/octet-stream")) })
+                Line("Import a backup", "Adds what is missing here. Nothing is removed.", onClick = { pickBackup.launch(arrayOf("application/zip", "application/octet-stream")) })
             }
             Section("Advanced")
             Tile(Modifier.fillMaxWidth()) {
@@ -109,9 +134,11 @@ fun Settings(back: () -> Unit, openPairing: () -> Unit) {
         )
     }
     if (pickApps) AppPicker { pickApps = false }
-    restoring?.let { uri ->
-        AlertDialog({ restoring = null }, { TextButton({ restoring = null; scope.launch { message = runCatching { Store.rides.restore(uri) }.fold({ "Backup restored." }, { "Not restored, nothing was changed. ${it.message.orEmpty()}" }) } }) { Text("Restore backup") } },
-            dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } }, title = { Text("Replace current data?") }, text = { Text("Rides and service history on this phone are replaced by the backup.") })
+    asking?.let { (uri, e) ->
+        AlertDialog({ asking = null }, { TextButton({ asking = null; import(uri, anyBike = true) }) { Text("Add anyway") } },
+            dismissButton = { TextButton({ asking = null }) { Text("Cancel") } },
+            title = { Text(if (e.certain) "This is from another bike" else "Is this the same bike?") },
+            text = { Text((if (e.certain) "Its rides and history will be mixed with this bike's" else "This backup can't be matched to your bike. If it is from another one, the two will be mixed") + ", and that can't be undone. Nothing here is removed.") })
     }
     message?.let { AlertDialog({ message = null }, { TextButton({ message = null }) { Text("OK") } }, text = { Text(it) }) }
 }

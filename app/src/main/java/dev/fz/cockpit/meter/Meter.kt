@@ -22,6 +22,8 @@ import dev.fz.cockpit.core.Prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -51,7 +53,7 @@ object Meter {
         }
         scope.launch(Dispatchers.IO) {
             while (true) {
-                if (!active || !Prefs.weather) { weather = null; delay(5_000); continue }
+                if (!active || !Prefs.weather) { weather = null; until { active && Prefs.weather } }
                 val here = runCatching { app.getSystemService(LocationManager::class.java).getLastKnownLocation(LocationManager.FUSED_PROVIDER) }.getOrNull() // null without permission
                 weather = here?.let { runCatching { WeatherFeed.fetch(it.latitude, it.longitude) }.getOrNull() } // offline: dashes, not old weather
                 delay(if (weather == null) 60_000 else 1_800_000)
@@ -61,7 +63,7 @@ object Meter {
             var tick = 0
             val steady = Steady()
             while (true) {
-                if (!active) { state.dropPending(); steady.reset(); tick = 0; delay(500); continue }
+                if (!active) { until { active }; state.dropPending(); steady.reset(); tick = 0 } // what came in meanwhile is old news
                 // Stock streams all three all the time (navigation and calls each second, media every other), spread out.
                 val t = Bike.telemetry.value
                 val playing = music(app)
@@ -79,6 +81,9 @@ object Meter {
             }
         }
     }
+
+    /** Waits without a timer: the bike is away most of the day. */
+    private suspend fun until(ready: () -> Boolean) { combine(Bike.link, Prefs.version) { _, _ -> ready() }.first { it } }
 
     /** The stock "notification removed" signal, for every message slot. */
     fun clearMessages() = state.messageGone(intArrayOf(3, 4, 5))

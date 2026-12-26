@@ -10,10 +10,11 @@ An unofficial Android app for Yamaha motorcycles with an SCCU2 Bluetooth unit. I
 
 - **Records rides by itself**, with route, speed, engine data and fuel use
 - **Live screen** with speed, revs, estimated gear, engine temperature and battery voltage, in portrait or landscape
+- **Two ways to connect**: the app waits for the bike by itself, or (optional, new) Android wakes it when the bike is near, to save battery
 - **Bike health**: fault codes, battery and temperature trends, service reminders by distance or date
 - **Lifetime counters** from the bike's own memory: engine hours, starts, times switched on
 - **On the bike's display**: messages, calls, music, Google Maps directions and optional weather
-- **Your data stays yours**: spreadsheet and GPX export, one-file backup and restore
+- **Your data stays yours**: spreadsheet and GPX export, one-file backup, and an import that adds what is missing without wiping anything
 
 ## Project status
 

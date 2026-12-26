@@ -34,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -66,8 +67,10 @@ fun Garage(openRide: (Long) -> Unit, openSettings: () -> Unit, openHealth: () ->
 
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp), verticalArrangement = gap) {
         Row(Modifier.fillMaxWidth().padding(start = 10.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(Prefs.bikeName, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
-            LinkChip(link)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { // one below the other: both can be long
+                Text(Prefs.bikeName, style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                LinkChip(link)
+            }
             Box(Modifier.padding(start = 8.dp).size(48.dp).clip(CircleShape).clickable(onClick = openSettings).semantics { contentDescription = "Settings" }, Alignment.Center) { Icon(R.drawable.ic_settings) }
         }
 
@@ -287,6 +290,7 @@ private fun Setup(link: LinkState, openPairing: () -> Unit) {
             link == LinkState.NEEDS_SETUP -> Triple("Pair your bike to start recording rides.", "Pair bike") { openPairing() }
             link == LinkState.BLUETOOTH_OFF -> Triple("Bluetooth is off, so rides will not record.", "Open Bluetooth settings") { c.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
             !granted(c, ACCESS_BACKGROUND_LOCATION) -> Triple("Choose \"Allow all the time\" for location so rides record with the phone in your pocket.", "Set location access") { background.launch(ACCESS_BACKGROUND_LOCATION) }
+            link == LinkState.OTHER_PHONE -> Triple("The bike is not answering this phone. It seems to answer only the phone paired with it last. To use this one, stand next to the bike with the ignition on: the app then sends the passkey once more.", "Use this phone") { Prefs.pairAgain(); BikeService.start(c) }
             link == LinkState.REFUSED -> Triple("The bike refused the connection. Y-Connect may still be holding it: force stop Y-Connect, turn the ignition off and on, and check the pairing details.", "Pairing settings") { openPairing() }
             else -> null
         }

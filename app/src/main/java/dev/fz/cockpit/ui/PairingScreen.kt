@@ -200,7 +200,7 @@ fun PairingScreen(existing: Pairing? = null, onDone: () -> Unit, onCancel: (() -
 
         if (existing != null) {
             Section("Forget") {
-                TextButton({ Prefs.forgetPairing(); BikeService.start(c); onDone() }) { Text("Remove this bike") }
+                TextButton({ dev.fz.cockpit.link.Wake.turnOff(c); Prefs.forgetPairing(); BikeService.start(c); onDone() }) { Text("Remove this bike") }
             }
         }
 

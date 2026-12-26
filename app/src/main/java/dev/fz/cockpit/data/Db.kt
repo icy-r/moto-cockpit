@@ -5,7 +5,10 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import dev.fz.cockpit.core.Added
 import dev.fz.cockpit.core.Metric
+import dev.fz.cockpit.core.RideKind
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -22,7 +25,7 @@ private val SERVICE = listOf(
     "Engine oil", "Chain clean & lube", "Chain slack", "Brake pads", "Brake fluid", "Tyres", "Air filter", "Spark plug", "General service",
 )
 
-/** One database file. Everyone goes through [use], so [replaceWith] can swap the file safely. */
+/** One database file. Everyone goes through [use], so [copyTo] gets a complete file. */
 internal class Db(private val c: Context, private val name: String) {
     private val lock = ReentrantReadWriteLock()
     private val helper = object : SQLiteOpenHelper(c, name, null, SCHEMA) {
@@ -70,23 +73,68 @@ internal class Db(private val c: Context, private val name: String) {
         c.getDatabasePath(name).copyTo(out, overwrite = true)
     }
 
-    /** [new] must sit in the databases folder and be validated already. The old file is kept as NAME.before-restore. */
-    fun replaceWith(new: File) = lock.write {
-        val live = c.getDatabasePath(name)
-        val old = File(live.path + ".before-restore")
-        helper.writableDatabase.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { if (!it.moveToFirst() || it.getInt(0) != 0) throw IOException("The database is busy, try again") }
-        helper.close()
-        old.delete()
-        if (!live.renameTo(old)) throw IOException("Could not set the current data aside")
-        try {
-            dropWal(live)
-            if (!new.renameTo(live)) throw IOException("Could not put the backup in place")
-            helper.writableDatabase
-        } catch (e: Exception) {
-            helper.close(); dropWal(live); live.delete(); old.renameTo(live)
-            throw e
+    /**
+     * Adds what [from], a validated backup, has and this database lacks. Nothing here is removed; all of it lands or none of it.
+     * Rides are matched by their start time. [sameBike] false keeps the other bike's odometer out.
+     */
+    fun addFrom(from: File, sameBike: Boolean): Added = SQLiteDatabase.openDatabase(from.path, null, SQLiteDatabase.OPEN_READWRITE).use { src ->
+        write { db ->
+            fun has(sql: String, vararg args: Any?) = db.rawQuery(sql, Array(args.size) { args[it].toString() }).use { it.moveToFirst() }
+            fun each(sql: String, vararg args: String, row: (Cursor) -> Unit) = src.rawQuery(sql, args).use { while (it.moveToNext()) row(it) }
+            var rides = 0; var other = 0
+
+            // A ride still being recorded when the backup was made is left out: a later backup has all of it.
+            val unfinished = src.rawQuery("SELECT count(*) FROM ride WHERE open=1", null).list { it.getInt(0) }.first()
+            each("SELECT * FROM ride WHERE open=0") { r ->
+                val id = r.lng("id")!!
+                if (has("SELECT 1 FROM ride WHERE id=?", id)) {
+                    db.execSQL("UPDATE ride SET note=? WHERE id=? AND note=''", arrayOf<Any?>(r.str("note"), id))
+                    return@each
+                }
+                db.insertOrThrow("ride", null, r.row())
+                each("SELECT * FROM sample WHERE ride_id=?", id.toString()) { db.insertOrThrow("sample", null, it.row()) }
+                rides++
+            }
+
+            // Ids are counted separately on each phone, so jobs are matched by name.
+            val items = HashMap<Long, Long>()
+            each("SELECT * FROM service_item ORDER BY id") { r ->
+                val here = db.rawQuery("SELECT id FROM service_item WHERE name=? COLLATE NOCASE", arrayOf(r.str("name"))).list { it.getLong(0) }.firstOrNull()
+                items[r.lng("id")!!] = here ?: db.insertOrThrow("service_item", null, r.row("id")).also { other++ }
+                if (here != null) {
+                    db.execSQL("UPDATE service_item SET every_km=coalesce(every_km, ?), every_days=coalesce(every_days, ?) WHERE id=?", arrayOf<Any?>(r.lng("every_km"), r.lng("every_days"), here))
+                    r.lng("last_ms")?.let { db.execSQL("UPDATE service_item SET last_ms=?, last_km=coalesce(?, last_km) WHERE id=? AND (last_ms IS NULL OR last_ms<?)", arrayOf<Any?>(it, r.dbl("last_km"), here, it)) }
+                }
+            }
+            each("SELECT * FROM service_record ORDER BY id") { r ->
+                if (has("SELECT 1 FROM service_record WHERE ms=? AND item_name=?", r.lng("ms"), r.str("item_name"))) return@each
+                // 0 is never a job's id: the job was deleted, its history was not.
+                db.insertOrThrow("service_record", null, r.row("id", "item_id").apply { put("item_id", items[r.lng("item_id")!!] ?: 0L) }); other++
+            }
+            each("SELECT * FROM fill ORDER BY id") { r -> if (!has("SELECT 1 FROM fill WHERE ms=?", r.lng("ms"))) { db.insertOrThrow("fill", null, r.row("id")); other++ } }
+            each("SELECT * FROM fault ORDER BY id") { r -> if (!has("SELECT 1 FROM fault WHERE ms=? AND code=?", r.lng("ms"), r.lng("code"))) { db.insertOrThrow("fault", null, r.row("id")); other++ } }
+
+            // The bike repeats these to every phone, so a value equal to the one before or after it is not news.
+            if (src.version >= 2) {
+                each("SELECT * FROM bike_trip ORDER BY ms") { r ->
+                    val ms = r.lng("ms")!!
+                    val near = listOf("ms<=$ms ORDER BY ms DESC", "ms>=$ms ORDER BY ms").flatMap { w -> db.rawQuery("SELECT ms, fuel_raw, km_raw FROM bike_trip WHERE $w LIMIT 1", null).list { Triple(it.getLong(0), it.getLong(1), it.getLong(2)) } }
+                    if (near.none { it.first == ms || it.second == r.lng("fuel_raw") && it.third == r.lng("km_raw") }) { db.insertOrThrow("bike_trip", null, r.row()); other++ }
+                }
+                each("SELECT * FROM bike_record ORDER BY id, ms") { r ->
+                    val ms = r.lng("ms")!!; val data = r.getBlob(r.getColumnIndexOrThrow("data"))
+                    val near = listOf("ms<=$ms ORDER BY ms DESC", "ms>=$ms ORDER BY ms").flatMap { w -> db.rawQuery("SELECT ms, data FROM bike_record WHERE id=${r.lng("id")} AND $w LIMIT 1", null).list { it.getLong(0) to it.getBlob(1) } }
+                    if (near.none { it.first == ms || it.second.contentEquals(data) }) db.insertOrThrow("bike_record", null, r.row()) // not counted: the rider never sees these as entries
+                }
+            }
+
+            fun metas(k: String) = listOf(db, src).map { d -> d.rawQuery("SELECT v FROM meta WHERE k=?", arrayOf(k)).list { it.getString(0) }.firstOrNull() }
+            val (odo, theirs) = metas("odo").map { it?.toDoubleOrNull() }
+            if (theirs != null && (odo == null || sameBike && theirs > odo)) db.setMeta("odo", theirs.toString())
+            val (parked, there) = metas("parked")
+            if (there != null && (parked == null || sameBike && JSONObject(there).getLong("ms") > JSONObject(parked).getLong("ms"))) db.setMeta("parked", there)
+            Added(rides, other, unfinished)
         }
-        Unit
     }
 
     companion object {
@@ -108,11 +156,17 @@ internal class Db(private val c: Context, private val name: String) {
                     require(db.version in 1..SCHEMA) { "This backup was made by a newer version of the app" }
                     require(db.rawQuery("PRAGMA integrity_check", null).list { it.getString(0) } == listOf("ok")) { "This backup is damaged" }
                     // Same objects, same definitions, nothing extra such as triggers. Only sample differs: it gains metric columns over time.
-                    // A version 1 backup lacks the bike tables; opening it after the swap adds them.
+                    // A version 1 backup lacks the bike tables; [addFrom] skips them.
                     val wanted = if (db.version < 2) expected.filterNot { it.startsWith("table bike_") }.toSet() else expected
                     require(schema(db) == wanted) { "This is not a cockpit backup" }
                     val columns = db.rawQuery("PRAGMA table_info(sample)", null).list { it.getString(1) }
                     require(columns.containsAll(SAMPLE_KEYS) && (columns - SAMPLE_KEYS).all { n -> Metric.entries.any { it.name == n } }) { "This is not a cockpit backup" }
+                    // Values the app parses when it shows them: one bad row would crash it at every start, with no way back.
+                    require(runCatching {
+                        db.rawQuery("SELECT DISTINCT kind FROM ride", null).list { RideKind.valueOf(it.getString(0)) }
+                        db.rawQuery("SELECT snapshot FROM fault", null).list { r -> JSONObject(r.getString(0)).let { o -> o.keys().forEach { o.getDouble(it) } } }
+                        db.rawQuery("SELECT v FROM meta WHERE k='parked'", null).list { r -> JSONObject(r.getString(0)).let { o -> o.getLong("ms"); listOf("lat", "lon", "acc").forEach { o.getDouble(it) } } }
+                    }.isSuccess) { "This backup is damaged" }
                 }
             } finally { dropWal(f) }
         }
@@ -124,3 +178,19 @@ internal inline fun <T> Cursor.list(row: (Cursor) -> T): List<T> = use { buildLi
 internal fun Cursor.dbl(name: String): Double? = getColumnIndexOrThrow(name).let { if (isNull(it)) null else getDouble(it) }
 internal fun Cursor.lng(name: String): Long? = getColumnIndexOrThrow(name).let { if (isNull(it)) null else getLong(it) }
 internal fun Cursor.str(name: String): String = getString(getColumnIndexOrThrow(name))
+/** The current row as it stands, for copying between databases. */
+private fun Cursor.row(vararg without: String) = ContentValues(columnCount).also { v ->
+    for (i in 0 until columnCount) {
+        val name = getColumnName(i)
+        if (name in without) continue
+        val k = "\"$name\""
+        when (getType(i)) {
+            Cursor.FIELD_TYPE_NULL -> v.putNull(k)
+            Cursor.FIELD_TYPE_INTEGER -> v.put(k, getLong(i))
+            Cursor.FIELD_TYPE_FLOAT -> v.put(k, getDouble(i))
+            // SQLite stores anything anywhere, and reading a blob as text throws: let one in and the app could not open.
+            Cursor.FIELD_TYPE_BLOB -> { require(name == "data") { "This backup is damaged" }; v.put(k, getBlob(i)) }
+            else -> v.put(k, getString(i))
+        }
+    }
+}

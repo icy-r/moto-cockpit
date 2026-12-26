@@ -5,14 +5,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 enum class LinkState(val text: String) {
     OFF("Off"),
-    NEEDS_SETUP("Bike not paired yet"),
-    NEEDS_PERMISSION("Bluetooth permission needed"),
+    NEEDS_SETUP("Not paired yet"),
+    NEEDS_PERMISSION("Needs permission"),
     BLUETOOTH_OFF("Bluetooth is off"),
     WAITING("Waiting for the bike"),
     CONNECTING("Connecting"),
     AUTHENTICATING("Checking the key"),
     LIVE("Connected"),
-    REFUSED("The bike refused this phone"),
+    REFUSED("Refused by the bike"),
+    OTHER_PHONE("Bike not answering"),
 }
 
 data class LinkStats(val good: Long = 0, val bad: Long = 0, val mtu: Int = 23, val lastFrameMs: Long = 0, val capturing: Boolean = false)

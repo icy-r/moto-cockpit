@@ -9,8 +9,8 @@ android {
         applicationId = "dev.fz.cockpit"
         minSdk = 33
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.3.2"
+        versionCode = 11
+        versionName = "1.4.3"
         ndk { abiFilters += "arm64-v8a" }
     }
     androidResources { localeFilters += "en" }
@@ -19,7 +19,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
@@ -33,4 +33,5 @@ dependencies {
     implementation("com.google.zxing:core:3.6.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    testImplementation("org.robolectric:robolectric:4.18.1") // a real SQLite, for ImportTest
 }

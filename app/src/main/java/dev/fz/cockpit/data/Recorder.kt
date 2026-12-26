@@ -17,13 +17,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-/** Fed by BikeService: every telemetry update, every GPS fix, and a tick at least once a second. Always writes the real database. */
+/** Fed by BikeService: every telemetry update, every GPS fix, and a tick at least once a second until [idle]. Always writes the real database. */
 object Recorder {
     @Volatile internal var core: RecorderCore? = null
     fun onTelemetry(t: Telemetry) { core?.telemetry(t) }
     fun onLocation(l: Location) { core?.fix(System.currentTimeMillis(), l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy else 999f) }
     fun onRecords(ms: Long, trip: Pair<Long, Long>?, records: Map<Int, ByteArray>) { core?.records(ms, trip, records) }
     fun onTick(nowMs: Long, linkUp: Boolean) { core?.tick(nowMs, linkUp) }
+    /** Nothing to save and no ride to close: ticks may stop until the bike is back. */
+    val idle get() = core?.idle == true
 }
 
 private class Row(val t: Long, val values: Map<Metric, Double>, var lat: Double? = null, var lon: Double? = null)
@@ -44,6 +46,7 @@ internal class RecorderCore(private val db: Db, private val flushMs: Long = 2_00
     private var newFix: Fix? = null
     private var goodFix: Fix? = null
     private var linkUp = false
+    @Volatile var idle = false; private set
     private var odo: Double? = null
     private var savedOdo: Double? = null
     private var activeFaults = emptySet<Int>()
@@ -77,7 +80,8 @@ internal class RecorderCore(private val db: Db, private val flushMs: Long = 2_00
         this.linkUp = linkUp
         if (dropped) saveParked()
         tracker.expire(nowMs)?.let(::finish)
-        if (nowMs - flushedMs >= flushMs) flush(nowMs)
+        if (dropped || nowMs - flushedMs >= flushMs) flush(nowMs)
+        idle = !linkUp && tracker.ride == null && odo == savedOdo
     }
 
     /** Ends the ride now instead of waiting for the stall timeout. */
@@ -85,14 +89,10 @@ internal class RecorderCore(private val db: Db, private val flushMs: Long = 2_00
 
     suspend fun <T> exclusive(block: () -> T): T = withContext(thread) { block() }
 
-    /** Swaps the database file. Refuses during a ride. */
-    suspend fun restore(swap: () -> Unit) = exclusive {
+    /** For long writes that would hold up recording. Refuses during a ride. */
+    suspend fun <T> betweenRides(block: () -> T): T = exclusive {
         check(tracker.ride == null) { "Finish the ride first" }
-        pending.clear()
-        swap()
-        odo = null; savedOdo = null
-        recover()
-        version.update { it + 1 }
+        block().also { version.update { it + 1 } }
     }
 
     private fun onTelemetry(t: Telemetry) {

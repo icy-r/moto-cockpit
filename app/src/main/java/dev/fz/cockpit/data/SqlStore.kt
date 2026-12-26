@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -24,11 +25,12 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 private const val ENTRY = "cockpit.db"
+private const val BIKE = "bike.txt"
 
 fun SqlStore(c: Context): RideStore = SqlRideStore(c.applicationContext)
 
 internal class SqlRideStore(private val c: Context) : RideStore {
-    private val realDb = Db(c, "cockpit.db")
+    val realDb = Db(c, "cockpit.db")
     private val real = RecorderCore(realDb).also { Recorder.core = it }
     private val demoDb by lazy { Db(c, "demo.db") }
     private val demo by lazy { RecorderCore(demoDb) }
@@ -221,28 +223,39 @@ internal class SqlRideStore(private val c: Context) : RideStore {
         share(out)
     }
 
-    // Backup and restore always mean the real data, even while the demo is on.
+    // Backup and import always mean the real data, even while the demo is on.
     override suspend fun backup() = io {
         val copy = File(c.cacheDir, "backup.tmp")
         val out = exportFile("moto-cockpit-${stamp(System.currentTimeMillis())}.zip")
         try {
             realDb.copyTo(copy)
-            ZipOutputStream(out.outputStream().buffered()).use { z -> z.putNextEntry(ZipEntry(ENTRY)); copy.inputStream().use { it.copyTo(z) } }
+            ZipOutputStream(out.outputStream().buffered()).use { z ->
+                bikeTag()?.let { z.putNextEntry(ZipEntry(BIKE)); z.write(it.toByteArray()) }
+                z.putNextEntry(ZipEntry(ENTRY)); copy.inputStream().use { it.copyTo(z) }
+            }
         } finally { copy.delete() }
         share(out)
     }
 
-    override suspend fun restore(from: Uri) = io {
-        val tmp = c.getDatabasePath("restore.tmp").apply { parentFile?.mkdirs() }
+    /** Enough to tell two bikes apart, without putting the bike's ID in a file people share. */
+    private fun bikeTag() = Prefs.pairing()?.let { p -> MessageDigest.getInstance("SHA-256").digest("bike ${p.ccuId}".toByteArray()).take(4).joinToString("") { "%02x".format(it) } }
+
+    override suspend fun importBackup(from: Uri, anyBike: Boolean) = io {
+        val tmp = c.getDatabasePath("import.tmp").apply { parentFile?.mkdirs() }
         try {
+            var tag: String? = null
             ZipInputStream((c.contentResolver.openInputStream(from) ?: error("Could not open the file")).buffered()).use { z ->
-                require(generateSequence { z.nextEntry }.any { it.name == ENTRY }) { "This is not a cockpit backup" }
+                require(generateSequence { z.nextEntry }.any { if (it.name == BIKE) tag = String(z.readNBytes(64)); it.name == ENTRY }) { "This is not a cockpit backup" }
                 tmp.outputStream().use { z.copyTo(it) }
             }
             Db.validate(tmp, realDb.use { Db.schema(it) })
-            kotlinx.coroutines.runBlocking { real.restore { realDb.replaceWith(tmp) } }
+            val mine = bikeTag()
+            val same = if (tag == null || mine == null) null else tag == mine
+            val empty = realDb.use { d -> d.rawQuery("SELECT 1 FROM ride UNION ALL SELECT 1 FROM service_record UNION ALL SELECT 1 FROM fill", null).use { !it.moveToFirst() } }
+            if (!anyBike && (same == false || same == null && !empty)) throw OtherBike(certain = same == false)
+            val added = kotlinx.coroutines.runBlocking { real.betweenRides { realDb.addFrom(tmp, sameBike = same != false) } }
             if (!Prefs.demo) real.factor = factor() ?: 1.0
+            added
         } finally { Db.dropWal(tmp); tmp.delete() }
-        Unit
     }
 }
