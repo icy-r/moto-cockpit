@@ -59,55 +59,60 @@ fun Settings(back: () -> Unit, openPairing: () -> Unit) {
     val approve = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { } // Android reports the answer to Wake
     val pickBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> import(uri) } }
 
-    key(version) {
-        Page("Settings", back) {
-            Section("Bike")
-            Tile(Modifier.fillMaxWidth()) {
-                Line(Prefs.bikeName, "Name shown on the home screen", value = "Edit", onClick = { nameDraft = Prefs.bikeName; editingName = true })
-                Prefs.pairing()?.let { p -> Line("Pairing", "${p.ccuId} · ${p.mac}", value = "Change", onClick = openPairing) }
-                Toggle("Connect by itself", "Watches for the bike in the background", Prefs.linkEnabled) { Prefs.set { putBoolean("link", it) }; BikeService.start(c) }
-                if (Prefs.linkEnabled && Prefs.pairing() != null && Wake.supported(c)) {
-                    val on = remember(version) { Wake.on(c) }
-                    Toggle("Let Android wake the app", if (on) "The app stops while the bike is away. " + (Prefs.wokenMs?.let { "Last woken ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(it)}." } ?: "Not woken yet: try it parked.")
-                        else "Uses less battery, but may connect late or not at all on some phones. Try it parked first.", on) {
-                        if (it) Wake.turnOn(c, { s -> approve.launch(IntentSenderRequest.Builder(s).build()) }) { problem -> problem?.let { p -> message = p }; BikeService.start(c) }
-                        else { Wake.turnOff(c); BikeService.start(c) }
-                    }
+    Page("Settings", back) {
+        Section("Bike")
+        Tile(Modifier.fillMaxWidth()) {
+            Line(Prefs.bikeName, "Name shown on the home screen", value = "Edit", onClick = { nameDraft = Prefs.bikeName; editingName = true })
+            Prefs.pairing()?.let { p -> Line("Pairing", "${p.ccuId} · ${p.mac}", value = "Change", onClick = openPairing) }
+            Toggle("Connect by itself", "Watches for the bike in the background", Prefs.linkEnabled) { Prefs.set { putBoolean("link", it) }; BikeService.start(c) }
+            if (Prefs.linkEnabled && Prefs.pairing() != null && Wake.supported(c)) {
+                val on = remember(version) { Wake.on(c) }
+                Toggle("Let Android wake the app", if (on) "The app stops while the bike is away. " + (Prefs.wokenMs?.let { "Last woken ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(it)}." } ?: "Not woken yet: try it parked.")
+                    else "Uses less battery, but may connect late or not at all on some phones. Try it parked first.", on) {
+                    if (it) Wake.turnOn(c, { s -> approve.launch(IntentSenderRequest.Builder(s).build()) }) { problem -> problem?.let { p -> message = p }; BikeService.start(c) }
+                    else { Wake.turnOff(c); BikeService.start(c) }
                 }
-                if (Prefs.shortKeyWorks) Line("Pair again", "After using another phone, or if the bike stops accepting this one. Do it next to the bike.", onClick = { Prefs.pairAgain(); BikeService.start(c) })
-                info.model?.let { Line("Model code", value = it) }
-                info.software?.let { Line("Bike software", value = it) }
             }
-            Section("Bike display")
-            Tile(Modifier.fillMaxWidth()) {
-                Toggle("Send to the bike's display", "Clock, calls, messages and music. Try it parked first.", Prefs.meterEnabled) { Prefs.set { putBoolean("meter", it) } }
-                Line("Notification access", if (canRead) "Allowed. Also lets the handlebar buttons control music." else "Needed for messages, calls and handlebar music buttons", onClick = { c.startActivity(Intent(ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, value = if (canRead) "On" else "Off")
-                Line("Apps that can show messages", value = "${Prefs.messageApps.size}", onClick = { pickApps = true })
-                Toggle("Ride stats on the music screen", "Trip, fuel use and engine temperature while no music is playing", Prefs.rideInfo) { Prefs.set { putBoolean("rideInfo", it) } }
-                Toggle("Weather on the bike", "Needs internet. Sends your position, to about 1 km, to open-meteo.com", Prefs.weather) { Prefs.set { putBoolean("weather", it) } }
-                Line("Clear messages on the bike", "Connect the bike first", onClick = { dev.fz.cockpit.meter.Meter.clearMessages() })
-                Line("Send a test message", "Shows how messages look on the bike", onClick = { dev.fz.cockpit.meter.Meter.test() })
-                Toggle("Google Maps directions", "Shows the next turn while Maps is navigating", Prefs.mirrorNavigation) { Prefs.set { putBoolean("nav", it) } }
-            }
-            Section("Warnings")
-            Tile(Modifier.fillMaxWidth()) {
-                Line("Warn when the engine gets hot", hottest?.let { "Your hottest ride so far reached ${num(it)}°C" } ?: "Best set after a few normal rides", Prefs.tempLimit?.let { "$it°C" } ?: "Off", onClick = { editingLimit = true })
-            }
-            Section("Your data")
-            Tile(Modifier.fillMaxWidth()) {
-                Line("Back up everything", "One file you can keep anywhere", onClick = { scope.launch { runCatching { share(c, Store.rides.backup(), "application/zip") }.onFailure { message = "Backup failed: ${it.message}" } } })
-                Line("Import a backup", "Adds what is missing here. Nothing is removed.", onClick = { pickBackup.launch(arrayOf("application/zip", "application/octet-stream")) })
-            }
-            Section("Advanced")
-            Tile(Modifier.fillMaxWidth()) {
-                Toggle("Record raw bike messages", "Helps work out what each value means", Prefs.capture) { Prefs.set { putBoolean("capture", it) } }
-                if (stats.good > 0) Line("Live data updates", "From the bike, since it connected" + if (stats.bad > 0) ". ${num(stats.bad.toDouble())} damaged and ignored" else "", num(stats.good.toDouble()))
-            if (moved.isNotEmpty()) {
-                Line("Unexplained counters that moved", "Compared with the time before", if (showMoved) "Hide" else "${moved.size}", Ice, onClick = { showMoved = !showMoved })
-                if (showMoved) moved.forEach { Line("Record %04X, number ${it.position}".format(it.record), "${num(it.before.toDouble())} to ${num(it.after.toDouble())}", "%+,d".format(it.after - it.before)) }
-            }
-                Toggle("Demo mode", "An invented ride, kept apart from your real data", Prefs.demo) { Prefs.set { putBoolean("demo", it) }; BikeService.start(c) }
-            }
+            if (Prefs.shortKeyWorks) Line("Pair again", "After using another phone, or if the bike stops accepting this one. Do it next to the bike.", onClick = { Prefs.pairAgain(); BikeService.start(c) })
+            info.model?.let { Line("Model code", value = it) }
+            info.software?.let { Line("Bike software", value = it) }
+        }
+        Section("Bike display")
+        Tile(Modifier.fillMaxWidth()) {
+            Toggle("Send to the bike's display", "Clock, calls, messages and music. Try it parked first.", Prefs.meterEnabled) { Prefs.set { putBoolean("meter", it) } }
+            Line("Notification access", if (canRead) "Allowed. Also lets the handlebar buttons control music." else "Needed for messages, calls and handlebar music buttons", onClick = { c.startActivity(Intent(ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, value = if (canRead) "On" else "Off")
+            Line("Apps that can show messages", value = "${Prefs.messageApps.size}", onClick = { pickApps = true })
+            Toggle("Ride stats on the music screen", "Trip, fuel use and engine temperature while no music is playing", Prefs.rideInfo) { Prefs.set { putBoolean("rideInfo", it) } }
+            Toggle("Weather on the bike", "Needs internet. Sends your position, to about 1 km, to open-meteo.com", Prefs.weather) { Prefs.set { putBoolean("weather", it) } }
+            Line("Clear messages on the bike", "Connect the bike first", onClick = { dev.fz.cockpit.meter.Meter.clearMessages() })
+            Line("Send a test message", "Shows how messages look on the bike", onClick = { dev.fz.cockpit.meter.Meter.test() })
+            Toggle("Google Maps directions", "Shows the next turn while Maps is navigating", Prefs.mirrorNavigation) { Prefs.set { putBoolean("nav", it) } }
+        }
+        Section("Warnings")
+        Tile(Modifier.fillMaxWidth()) {
+            Line("Warn when the engine gets hot", hottest?.let { "Your hottest ride so far reached ${num(it)}°C" } ?: "Best set after a few normal rides", Prefs.tempLimit?.let { "$it°C" } ?: "Off", onClick = { editingLimit = true })
+        }
+        Section("Your data")
+        Tile(Modifier.fillMaxWidth()) {
+            Line("Back up everything", "One file you can keep anywhere", onClick = { scope.launch { runCatching { share(c, Store.rides.backup(), "application/zip") }.onFailure { message = "Backup failed: ${it.message}" } } })
+            Line("Import a backup", "Adds what is missing here. Nothing is removed.", onClick = { pickBackup.launch(arrayOf("application/zip", "application/octet-stream")) })
+        }
+        Section("Advanced")
+        Tile(Modifier.fillMaxWidth()) {
+            Toggle("Record raw bike messages", "Helps work out what each value means", Prefs.capture) { Prefs.set { putBoolean("capture", it) } }
+            if (stats.good > 0) Line("Live data updates", "From the bike, since it connected" + if (stats.bad > 0) ". ${num(stats.bad.toDouble())} damaged and ignored" else "", num(stats.good.toDouble()))
+        if (moved.isNotEmpty()) {
+            Line("Unexplained counters that moved", "Compared with the time before", if (showMoved) "Hide" else "${moved.size}", Ice, onClick = { showMoved = !showMoved })
+            if (showMoved) moved.forEach { Line("Record %04X, number ${it.position}".format(it.record), "${num(it.before.toDouble())} to ${num(it.after.toDouble())}", "%+,d".format(it.after - it.before)) }
+        }
+            Toggle("Demo mode", "An invented ride, kept apart from your real data", Prefs.demo) { Prefs.set { putBoolean("demo", it) }; BikeService.start(c) }
+        }
+        Section("App details")
+        Tile(Modifier.fillMaxWidth()) {
+            Line("Version", value = remember { c.packageManager.getPackageInfo(c.packageName, 0).versionName.orEmpty() })
+            Line("Check for a newer version", "Opens the download page on GitHub. Install over this app to keep your rides.", onClick = {
+                runCatching { c.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/icy-r/moto-cockpit/releases/latest"))) }.onFailure { message = "No browser found on this phone." }
+            })
         }
     }
     if (editingName) AlertDialog(

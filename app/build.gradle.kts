@@ -9,8 +9,8 @@ android {
         applicationId = "dev.fz.cockpit"
         minSdk = 33
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.4.3"
+        versionCode = 12
+        versionName = "1.4.4"
         ndk { abiFilters += "arm64-v8a" }
     }
     androidResources { localeFilters += "en" }

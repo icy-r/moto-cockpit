@@ -2,6 +2,9 @@ package dev.fz.cockpit.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -11,12 +14,15 @@ class Pairing(val mac: String, val ccuId: String, val passkey: String, val phone
 }
 
 object Prefs {
-    lateinit var sp: SharedPreferences private set
-    /** Bumped on every settings change so Compose and services can observe. */
+    private lateinit var saved: SharedPreferences
+    /** Same count as [version], for Compose: whatever reads a setting on screen is redrawn when settings change. */
+    private var changes by mutableIntStateOf(0)
+    val sp: SharedPreferences get() { changes; return saved }
+    /** Bumped on every settings change so services can observe. */
     val version = MutableStateFlow(0)
 
     fun init(c: Context) {
-        sp = c.getSharedPreferences("cockpit", Context.MODE_PRIVATE)
+        saved = c.getSharedPreferences("cockpit", Context.MODE_PRIVATE)
         Bike.lifetime.value = loadLifetime()
     }
 
@@ -52,7 +58,7 @@ object Prefs {
     fun saveLifetime(l: Lifetime) = sp.edit { putInt("lifeStarts", l.starts ?: -1); putLong("lifeA", l.engineSecondsA ?: -1); putLong("lifeB", l.engineSecondsB ?: -1); putInt("lifeKeys", l.keyOns ?: -1) }
     private fun loadLifetime() = Lifetime(sp.getInt("lifeStarts", -1).takeIf { it >= 0 }, sp.getLong("lifeA", -1).takeIf { it >= 0 }, sp.getLong("lifeB", -1).takeIf { it >= 0 }, sp.getInt("lifeKeys", -1).takeIf { it >= 0 })
 
-    fun set(block: SharedPreferences.Editor.() -> Unit) { sp.edit(commit = true, action = block); version.value++ }
+    fun set(block: SharedPreferences.Editor.() -> Unit) { sp.edit(commit = true, action = block); version.value++; changes = version.value }
 
     /** The bike has accepted the reconnect key before, so the passkey is not sent again unless the owner asks. */
     val shortKeyWorks get() = sp.getBoolean("shortOk", false)
