@@ -1,0 +1,47 @@
+name: Tell us about your bike
+description: What works and what doesn't on your model. Good news counts too.
+title: "Bike: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The app was made with one bike, an FZ-S Hybrid (2027), so every report from another bike helps. Please try things with the bike parked.
+
+        **This page is public.** Please don't post your passkey, your bike ID or a photo of the QR code.
+  - type: input
+    id: bike
+    attributes:
+      label: Bike, year and country
+      placeholder: MT-15, 2024, India
+    validations:
+      required: true
+  - type: dropdown
+    id: connects
+    attributes:
+      label: Does the app connect to it?
+      options:
+        - "Yes"
+        - Sometimes
+        - "No"
+        - Not tried yet
+    validations:
+      required: true
+  - type: textarea
+    id: works
+    attributes:
+      label: What works, and what doesn't?
+      description: For example speed, revs, engine temperature, fuel use, or messages and music on the bike's display.
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model code
+      description: In Settings, under Bike, while the bike is connected. It is the same for every bike of your model.
+      placeholder: BST1
+  - type: input
+    id: version
+    attributes:
+      label: App version and phone
+      description: The version is at the bottom of Settings, under App details.
+      placeholder: 1.4.4, Pixel 7

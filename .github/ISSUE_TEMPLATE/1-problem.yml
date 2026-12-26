@@ -1,0 +1,43 @@
+name: Report a problem
+description: Something in the app is broken or looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Please don't post your passkey, a photo of the bike's QR code, a screenshot that shows your bike ID, or a backup file. Backups contain your routes.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you see, and what did you expect? Screenshots help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: At the bottom of Settings, under App details. If you can't find it there, you have a version older than 1.4.4.
+      placeholder: 1.4.4
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version
+      placeholder: Pixel 7, Android 16
+    validations:
+      required: true
+  - type: input
+    id: bike
+    attributes:
+      label: Bike and year
+      placeholder: FZ-S Hybrid, 2027
+  - type: dropdown
+    id: often
+    attributes:
+      label: How often does it happen?
+      options:
+        - Every time
+        - Sometimes
+        - Only once
