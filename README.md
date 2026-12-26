@@ -85,7 +85,9 @@ Try everything with the bike parked first, and do not use the phone while riding
 
 ## Contributing
 
-The most useful help is data from other SCCU2 bikes: open an issue with your model, year and what does or doesn't work. The message decoding is in [`Decoder.kt`](app/src/main/java/dev/fz/cockpit/link/Decoder.kt), with tests beside it.
+Found a problem, or have an idea? [Open an issue](https://github.com/icy-r/moto-cockpit/issues/new/choose) and pick a form. You need a free GitHub account.
+
+The most useful help is data from other SCCU2 bikes: pick **Tell us about your bike** and say what does or doesn't work. The message decoding is in [`Decoder.kt`](app/src/main/java/dev/fz/cockpit/link/Decoder.kt), with tests beside it.
 
 If you send code, you agree that it can be used under this project's licence and in paid licences given by the project owner.
 
