@@ -19,6 +19,7 @@ class NotificationRelay : NotificationListenerService() {
     private val main = Handler(Looper.getMainLooper())
     private val checkCall = Runnable { currentCall() ?: Meter.state.call(MeterState.Call.NONE) }
     private var shown: Triple<String, String, String>? = null // key, sender, text
+    private var destination: String? = null // kept, because Maps drops the distance just before the end
 
     override fun onListenerConnected() {
         current().forEach { if (isNavigation(it)) navigation(it) }
@@ -61,7 +62,8 @@ class NotificationRelay : NotificationListenerService() {
         val title = n.text(Notification.EXTRA_TITLE); val text = n.text(Notification.EXTRA_TEXT); val sub = n.text(Notification.EXTRA_SUB_TEXT)
         val chip = n.text("android.shortCriticalText")
         val left = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX) - n.extras.getInt(Notification.EXTRA_PROGRESS)
-        Meter.state.nav = MapsParser.parse(title, text, sub, chip, left)
+        Meter.state.nav = MapsParser.parse(title, text, sub, chip, left, destination = destination)
+            ?.also { if (it.instruction.isNotEmpty()) destination = it.instruction.takeIf { _ -> it.icon == MapsParser.ARRIVE } }
     }
 
     private fun callState(s: StatusBarNotification): MeterState.Call = when (s.notification.extras.getInt(Notification.EXTRA_CALL_TYPE)) {

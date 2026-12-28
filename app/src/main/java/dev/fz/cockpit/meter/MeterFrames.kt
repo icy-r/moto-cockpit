@@ -6,6 +6,7 @@ typealias Locals = List<Pair<Int, ByteArray>>
 
 /** Tenths of [unit], as the meter expects. Units are the stock codes. */
 data class Distance(val tenths: Int, val unit: Int) {
+    val metres get() = tenths / 10.0 * when (unit) { KM -> 1000.0; FT -> 0.3048; MI -> 1609.344; else -> 1.0 }
     companion object { const val M = 0; const val KM = 1; const val FT = 2; const val MI = 3 }
 }
 

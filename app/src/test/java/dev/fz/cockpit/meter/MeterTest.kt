@@ -144,6 +144,21 @@ class MeterTest {
         assertEquals(Distance(3000, Distance.M), MapsParser.parse("Turn left onto Temple Rd", null, "Arrive 0:10", "300 m", 900, java.time.LocalTime.of(23, 50))!!.next)
     }
 
+    /** Maps names only the destination on the last stretch. Seen in a rider's video, 28 Dec 2026; places changed. */
+    @Test fun lastStretchShowsTheFlag() {
+        val depot = "Central Bus Depot - Kandy"
+        fun icon(title: String, chip: String?, left: Int, destination: String? = null) = MapsParser.parse(title, null, "Arrive 9:10 AM", chip, left, destination = destination)!!.icon
+        assertEquals(36, icon("280 m · $depot", "280 m", 287))
+        assertEquals(36, icon(depot, "60 m", 52))
+        assertEquals(36, icon("1.2 km · 12 Temple Rd", "1.2 km", 1_251))
+        assertEquals("known from before, distance gone", 36, icon(depot, "", 0, depot))
+        assertEquals("a turn is still a turn", 4, icon("280 m · Turn left", "280 m", 290))
+        assertEquals("setting off on a short straight trip", 40, icon("Head north on Temple Rd", "300 m", 300))
+        assertEquals("a road, with more to ride after it", 40, icon("280 m · Galle Rd", "280 m", 5_000))
+        assertEquals("nothing known about the distance left", 40, icon("280 m · Galle Rd", "280 m", 0))
+        assertEquals("the whole name", "Hotel on the Beach", MapsParser.parse("280 m · Hotel on the Beach", null, "Arrive 9:10 AM", "280 m", 280)!!.instruction)
+    }
+
     @Test fun textForTheMeter() {
         assertEquals("On my way", MeterText.tidy("On my way \uD83D\uDE0A\u2764\uFE0F "))
         assertEquals(listOf("Oil change due", "in 160 km."), MeterText.pages("Oil change due in 160 km."))
